@@ -25,6 +25,7 @@ export {
   getDataTableBySlug,
   createDataTable,
   updateDataTable,
+  appendDataTableFields,
   softDeleteDataTable,
   restoreDataTable,
 } from './tables'
@@ -46,6 +47,7 @@ export {
   createDataRowMany,
   saveDataRowDraft,
   upsertDataRowDraft,
+  findDataRowSlot,
   updateDataRowDraftCells,
   saveDataRowDraftMany,
   softDeleteDataRow,
