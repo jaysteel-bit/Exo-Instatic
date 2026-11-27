@@ -1,0 +1,1 @@
+﻿{ "name": "exo-analytics-posthog", "private": true, "dependencies": { "posthog-js": "1.447.15" } }
