@@ -14,6 +14,7 @@
  * owns the sequencing, rendering, and disk artefacts. The dependency
  * direction is one-way: publish → repositories, never back.
  */
+import { loadAccessIndex, rowRouteRules } from './accessGate'
 import type { DbClient } from '../db/client'
 import type { DataRow, DataRowVersion } from '@core/data/schemas'
 import { resolveTemplateChain } from '@core/templates'
@@ -30,7 +31,7 @@ import { getLatestPublishedSiteSnapshot } from '../repositories/publish'
 import { snapshotForEntryRoute } from './entryTemplateSnapshot'
 import { renderPublishedDataRowTemplate } from './publicRenderer'
 import { applyPublishedHtmlPipeline } from './publishedHtmlPipeline'
-import { removeArtefactInPlace, updateArtefactInPlace } from './staticArtefact'
+import { removeArtefactInPlace, removeArtefactsInPlace, updateArtefactInPlace } from './staticArtefact'
 import { removeArtefactsLoopingOverTable } from './loopArtefacts'
 import { bumpPublishVersion, getPublishVersion, withPublishLock } from './publishState'
 import { runPublishFlush } from './publishFlush'
@@ -147,6 +148,13 @@ async function writeDataRowArtefact(
   if (!publishedDataRow) return
 
   const newPath = publicDataPath(tableInfo.tableRouteBase, publishedRow.slug)
+  // Entries of a protected table never go to disk; drop any file left from
+  // before the table was protected.
+  // Protected by any rule the public router applies to the entry's route.
+  if (rowRouteRules(await loadAccessIndex(db), publishedDataRow.tableId, newPath).length > 0) {
+    await removeArtefactInPlace(uploadsDir, newPath)
+    return
+  }
   const syntheticUrl = new URL(`http://localhost${newPath}`)
   // Runtime assets come from this table's entry template, not from the
   // arbitrary page the site-wide snapshot happens to name.
@@ -158,7 +166,7 @@ async function writeDataRowArtefact(
   })
   if (!rendered) return
 
-  const html = await applyPublishedHtmlPipeline(rendered, db)
+  const html = await applyPublishedHtmlPipeline(rendered, db, 'public')
   await updateArtefactInPlace(uploadsDir, newPath, html)
 }
 
@@ -182,11 +190,40 @@ export function retractDataRowArtefacts(
   db: DbClient,
   uploadsDir: string,
   row: Pick<DataRow, 'id' | 'tableId' | 'slug'>,
-  options: { wasPublished: boolean },
+  options: {
+    wasPublished: boolean
+    /**
+     * The route base the row's page was baked under, when that is no longer
+     * the route base of the table the row is in now (the row was moved).
+     */
+    bakedUnderRouteBase?: string
+  },
+): Promise<void> {
+  return retractDataRowArtefactsMany(db, uploadsDir, [{ ...row, ...options }])
+}
+
+/**
+ * Batch form of `retractDataRowArtefacts`: one publish-lock hold for the whole
+ * batch, and the listing pages of each table are removed once however many of
+ * its published rows left.
+ */
+export function retractDataRowArtefactsMany(
+  db: DbClient,
+  uploadsDir: string,
+  rows: ReadonlyArray<
+    Pick<DataRow, 'id' | 'tableId' | 'slug'> & { wasPublished: boolean; bakedUnderRouteBase?: string }
+  >,
 ): Promise<void> {
   return withPublishLock(async () => {
-    const routeBase = await getRowTableRouteBase(db, row.id)
-    if (routeBase !== null) await removeArtefactInPlace(uploadsDir, publicDataPath(routeBase, row.slug))
-    if (options.wasPublished) await removeArtefactsLoopingOverTable(db, uploadsDir, row.tableId)
+    const ownPaths: string[] = []
+    for (const row of rows) {
+      const routeBase = row.bakedUnderRouteBase ?? (await getRowTableRouteBase(db, row.id))
+      if (routeBase !== null) ownPaths.push(publicDataPath(routeBase, row.slug))
+    }
+    await removeArtefactsInPlace(uploadsDir, ownPaths)
+    const listedTableIds = new Set(rows.filter((row) => row.wasPublished).map((row) => row.tableId))
+    for (const tableId of listedTableIds) {
+      await removeArtefactsLoopingOverTable(db, uploadsDir, tableId)
+    }
   })
 }
