@@ -515,6 +515,10 @@ export async function performGatedFetch(
 
     const respHeaders: Record<string, string> = {}
     response.headers.forEach((v, k) => { respHeaders[k] = v })
+    // Headers iteration yields each Set-Cookie on its own, so the loop above keeps only the
+    // last one. Join them the standard way (comma-separated) so a plugin keeps every cookie.
+    const setCookies = response.headers.getSetCookie?.() ?? []
+    if (setCookies.length > 1) respHeaders['set-cookie'] = setCookies.join(', ')
     // Read the upstream body as raw bytes — `response.text()` would lossily
     // UTF-8-decode binary payloads (images, gzip, protobuf).
     const bytes = await readBodyBytes(response, controller.signal)
