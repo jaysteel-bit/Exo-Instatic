@@ -1,6 +1,10 @@
 import type { ServerPluginModule } from '@core/plugin-sdk'
 import { EXO_THEME, TEMPLATES } from './templates'
 
+type HeyFormForm = { id: string; name: string; submissionCount?: number; updatedAt?: string; settings?: { active?: boolean } }
+type HeyFormMetric = { value?: number } | null
+type HeyFormAnalytic = { totalVisits?: HeyFormMetric; submissionCount?: HeyFormMetric; completeRate?: HeyFormMetric; averageTime?: HeyFormMetric } | null
+
 type Api = Parameters<NonNullable<ServerPluginModule['activate']>>[0]
 
 /** The form whose webhook (the lead router) new forms copy. */
@@ -33,7 +37,7 @@ function session(api: Api) {
     cookie = [...jar.values()].join('; ')
   }
 
-  async function gql<T = any>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  async function gql<T = unknown>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
     const res = await fetch(`${origin}/graphql`, {
       method: 'POST',
       headers: {
@@ -46,7 +50,7 @@ function session(api: Api) {
     })
     keepCookies(res)
     const text = await res.text()
-    let json: any
+    let json: { data?: unknown; errors?: { message: string }[] }
     try {
       json = JSON.parse(text)
     } catch {
@@ -115,15 +119,15 @@ const mod: ServerPluginModule = {
         const s = session(api)
         await s.login()
         const { team, project } = await firstProject(s)
-        const { forms } = await s.gql<{ forms: any[] }>(
+        const { forms } = await s.gql<{ forms: HeyFormForm[] }>(
           'query($input: FormsInput!){ forms(input:$input) { id name submissionCount updatedAt settings { active } } }',
           { input: { projectId: project.id, status: 1 } },
         )
         const rows = []
         for (const f of forms.slice(0, 40)) {
-          let stats: any = null
+          let stats: HeyFormAnalytic | null = null
           try {
-            const { formAnalytic } = await s.gql<{ formAnalytic: any }>(
+            const { formAnalytic } = await s.gql<{ formAnalytic: HeyFormAnalytic }>(
               'query($input: FormAnalyticInput!){ formAnalytic(input:$input) { totalVisits { value } submissionCount { value } completeRate { value } averageTime { value } } }',
               { input: { formId: f.id, range: '1m' } },
             )
@@ -202,14 +206,14 @@ const mod: ServerPluginModule = {
         // Same lead router as the application: copy its webhook.
         let connected = false
         try {
-          const { formIntegrations } = await s.gql<{ formIntegrations: { appId: string; config: any; status: number }[] }>(
+          const { formIntegrations } = await s.gql<{ formIntegrations: { appId: string; config: { endpointUrl?: string } | null; status: number }[] }>(
             'query($input: FormDetailInput!){ formIntegrations(input:$input) { appId config status } }',
             { input: { formId: ROUTER_FORM_ID } },
           )
           const hook = formIntegrations.find((i) => i.appId === 'webhook' && i.config?.endpointUrl)
           if (hook) {
             await s.gql('mutation($input: UpdateIntegrationInput!){ updateIntegrationSettings(input:$input) }', {
-              input: { formId, appId: 'webhook', config: { endpointUrl: hook.config.endpointUrl } },
+              input: { formId, appId: 'webhook', config: { endpointUrl: hook.config?.endpointUrl } },
             })
             connected = true
           }

@@ -74,10 +74,15 @@ export default function FormsPage() {
     setLink((l) => (l.formId ? l : { ...l, formId: f.forms[0]?.id || '' }))
   }
 
+  // First load runs once on mount. Deferred a tick so no state is set
+  // synchronously inside the effect.
+  const [initialLoad] = useState(() => () => load())
   useEffect(() => {
-    load().catch((e) => setError(String(e?.message || e)))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    const t = setTimeout(() => {
+      initialLoad().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+    }, 0)
+    return () => clearTimeout(t)
+  }, [initialLoad])
 
   async function create() {
     setCreating(true)
@@ -95,8 +100,8 @@ export default function FormsPage() {
       setCreated({ ...r.form, leadRouter: r.leadRouter })
       setLink((l) => ({ ...l, formId: r.form.id }))
       await load()
-    } catch (e: any) {
-      setError(String(e?.message || e))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setCreating(false)
     }
